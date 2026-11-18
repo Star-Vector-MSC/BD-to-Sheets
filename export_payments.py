@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -27,10 +28,36 @@ def sheet_date(value):
 
 
 def api(session, method, url, **kwargs):
-    response = session.request(method, url, timeout=120, **kwargs)
-    if not response.ok:
-        raise RuntimeError('Sheets HTTP ' + str(response.status_code))
-    return response.json()
+    import requests
+    from google.auth.exceptions import TransportError
+
+    # Repeating reads and absolute cell values/formats cannot add duplicate rows.
+    # appendDimension changes a relative size: never repeat an uncertain result.
+    batch = kwargs.get('json', {}).get('requests', [])
+    repeatable = method.upper() == 'GET' or (
+        method.upper() == 'POST' and url.endswith(':batchUpdate') and batch and
+        all(set(item) in ({'updateCells'}, {'repeatCell'}) for item in batch))
+    attempts = 5 if repeatable else 1
+    for attempt in range(attempts):
+        try:
+            response = session.request(method, url, timeout=120, **kwargs)
+        except (TransportError, requests.exceptions.Timeout,
+                requests.exceptions.ConnectionError) as exc:
+            reason = type(exc).__name__
+            if attempt == attempts - 1:
+                print('API_FAILED', method, reason, flush=True)
+                raise
+        else:
+            if response.ok:
+                return response.json()
+            reason = 'HTTP_' + str(response.status_code)
+            if response.status_code not in (408, 429, 500, 502, 503, 504) or attempt == attempts - 1:
+                raise RuntimeError('Sheets HTTP ' + str(response.status_code))
+        delay = 15 * (attempt + 1)
+        # Do not log URLs, exception text, credentials or response bodies.
+        print('API_RETRY', method, reason, 'attempt', attempt + 2,
+              'of', attempts, 'delay_seconds', delay, flush=True)
+        time.sleep(delay)
 
 
 def verify(actual, expected):
