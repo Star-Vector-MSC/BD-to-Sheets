@@ -1,0 +1,14 @@
+{
+  "oauth_file": "~/.qwen/google-sheets/token.json",
+  "pythonw": "../.venv/Scripts/pythonw.exe",
+  "source": {
+    "book": "SOURCE_SPREADSHEET_ID",
+    "gid": 0,
+    "title": "Ежемесячный отчет"
+  },
+  "target": {
+    "book": "TARGET_SPREADSHEET_ID",
+    "gid": 0,
+    "title": "Финансовая модель"
+  }
+}
