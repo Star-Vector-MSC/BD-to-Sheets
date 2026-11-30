@@ -1,0 +1,10 @@
+{
+  "pythonw": "../.venv/Scripts/pythonw.exe",
+  "credentials_env": "../../wb-declarations/.env",
+  "accounts": ["example WB account"],
+  "target": {
+    "book": "spreadsheet-id",
+    "gid": 0,
+    "title": "Фото"
+  }
+}
