@@ -3,6 +3,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from google.oauth2.service_account import Credentials
 ROOT = Path(__file__).resolve().parent
 HEADER = ["nmID", "subjectName", "vendorCode", "photos", "wild", "account"]
 API = "https://sheets.googleapis.com/v4/spreadsheets/"
+NUMERIC_CODE = re.compile(r"0|[1-9][0-9]{0,14}")
 SQL = """
     SELECT a.nm_id, d.subject_name, a.vendor_code, d.photo_link,
            a.local_vendor_code, a.account, s.status
@@ -32,6 +34,12 @@ def read_cards(accounts):
         return db.execute(SQL, (accounts,)).fetchall()
 
 
+def sheet_code(code):
+    if code and NUMERIC_CODE.fullmatch(code):
+        return int(code)
+    return code or ""
+
+
 def export_rows(cards, previous, accounts):
     positions = {row[0]: index for index, row in enumerate(previous) if row}
     account_order = {account: index for index, account in enumerate(accounts)}
@@ -45,8 +53,8 @@ def export_rows(cards, previous, accounts):
         if nm_id not in positions and status in {"deleted", "trashed"}:
             continue
         url = photo.strip() if photo else ""
-        rows.append([nm_id, subject or "", vendor or "",
-                     url if url.startswith("https://") else "None", wild or "", account])
+        rows.append([nm_id, subject or "", sheet_code(vendor),
+                     url if url.startswith("https://") else "None", sheet_code(wild), account])
     if not rows or set(accounts) - {row[5] for row in rows}:
         raise ValueError("The source returned no cards for a configured account")
     rows.sort(key=lambda row: (positions.get(row[0], len(previous)), account_order[row[5]], row[0]))
