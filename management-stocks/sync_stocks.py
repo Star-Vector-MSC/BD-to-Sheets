@@ -2,7 +2,7 @@
 
 import argparse
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import logging
@@ -263,6 +263,14 @@ def validate_reports(reports):
             raise ValueError("Management report rows 4–8 changed")
 
 
+def update_cells(session, book, requests):
+    response = session.post(
+        f"https://sheets.googleapis.com/v4/spreadsheets/{book}:batchUpdate",
+        json={"requests": requests}, timeout=90,
+    )
+    response.raise_for_status()
+
+
 def run(config, preview):
     loader = (ROOT / config["db_loader"]).resolve()
     sys.path.insert(0, str(loader))
@@ -347,11 +355,7 @@ def run(config, preview):
 
     credentials = transport.session.credentials.with_scopes(["https://www.googleapis.com/auth/spreadsheets"])
     with AuthorizedSession(credentials) as session:
-        response = session.post(
-            f"https://sheets.googleapis.com/v4/spreadsheets/{book}:batchUpdate",
-            json={"requests": requests}, timeout=90,
-        )
-        response.raise_for_status()
+        update_cells(session, book, requests)
 
     fresh = values(transport, book, report_ranges)
     after = values(transport, book, report_ranges, "FORMULA")
@@ -367,7 +371,23 @@ def run(config, preview):
             for col in set(range(7)) - set(cols):
                 if at(old_rows[offset], col) != at(formulas[offset], col):
                     raise ValueError("A neighbouring cell changed during export")
-    logging.info("verified=true cells=%s", len(requests))
+    # Store Moscow wall time as text because the spreadsheet uses a different time zone.
+    completed = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M:%S МСК")
+    stamp_requests = [
+        {"updateCells": {
+            "start": {"sheetId": ids[tab], "rowIndex": 1, "columnIndex": 1},
+            "rows": [{"values": [{"userEnteredValue": {"stringValue": completed}}]}],
+            "fields": "userEnteredValue",
+        }}
+        for tab in TARGETS.values()
+    ]
+    with AuthorizedSession(credentials) as session:
+        update_cells(session, book, stamp_requests)
+    if values(transport, book, [f"'{tab}'!B2" for tab in TARGETS.values()]) != [
+        [[completed]] for _ in TARGETS
+    ]:
+        raise ValueError("Success timestamp failed readback")
+    logging.info("verified=true cells=%s timestamp=%s", len(requests), completed)
 
 
 def main():
