@@ -1,0 +1,12 @@
+{
+  "pythonw": "../.venv/Scripts/pythonw.exe",
+  "db_loader": "../../wb-declarations",
+  "management_book": "",
+  "orders_book": "",
+  "receipt_from": "2026-01-01",
+  "sheet_ids": {
+    "Фин Упр Вектор": 0,
+    "Фин Упр Старт": 0,
+    "Фин Упр Др Юр. Лица": 0
+  }
+}

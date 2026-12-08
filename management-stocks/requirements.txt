@@ -1,0 +1,3 @@
+google-auth[requests]>=2,<3
+python-dotenv>=1,<2
+psycopg[binary]>=3,<4
