@@ -40,6 +40,12 @@ class PhotoExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sync.export_rows([card, card], [], [])
 
+    def test_existing_photo_keeps_priority(self):
+        old = [[2, "item", 2, "https://example.org/b", "wild1", "B"]]
+        cards = [(1, "item", "1", "https://example.org/a", "WILD1", "A"),
+                 (2, "item", "2", "https://example.org/b", "wild1", "B")]
+        self.assertEqual(sync.export_rows(cards, old, [])[0], old[0])
+
     def test_preview_and_capacity_growth(self):
         settings = Mock(parent=Path("."))
         settings.read_text.return_value = '{"target":{"book":"test","gid":1,"title":"Photos"}}'
