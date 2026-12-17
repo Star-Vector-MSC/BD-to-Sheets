@@ -47,7 +47,8 @@ class PhotoExportTests(unittest.TestCase):
         self.assertEqual(sync.export_rows(cards, old, [])[0], old[0])
 
     def test_preview_and_capacity_growth(self):
-        settings = Mock(parent=Path("."))
+        settings = Mock()
+        settings.parent = Path(".")
         settings.read_text.return_value = '{"target":{"book":"test","gid":1,"title":"Photos"}}'
         session = Mock()
         card = (1, "item", "0", None, "wild", "new")
