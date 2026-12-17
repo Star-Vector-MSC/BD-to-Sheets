@@ -19,19 +19,21 @@ API = "https://sheets.googleapis.com/v4/spreadsheets/"
 NUMERIC_CODE = re.compile(r"0|[1-9][0-9]{0,14}")
 SQL = """
     SELECT a.nm_id, d.subject_name, a.vendor_code, d.photo_link,
-           a.local_vendor_code, a.account, s.status
-      FROM public.card_data AS d
-      JOIN public.article AS a ON a.nm_id = d.article_id
-      LEFT JOIN public.card_status AS s ON s.nm_id = a.nm_id AND s.account = a.account
-     WHERE a.account = ANY(%s)
-     ORDER BY a.nm_id
+           a.local_vendor_code, a.account
+      FROM public.article AS a
+      LEFT JOIN public.card_data AS d ON d.article_id = a.nm_id
+     ORDER BY EXISTS (
+         SELECT 1 FROM public.card_status AS s
+          WHERE s.nm_id = a.nm_id AND s.account = a.account
+            AND s.status IN ('deleted', 'trashed')
+     ), a.account, a.nm_id
 """
 
 
-def read_cards(accounts):
+def read_cards():
     with psycopg.connect(connect_timeout=15, autocommit=True,
                          options="-c default_transaction_read_only=on -c statement_timeout=60000") as db:
-        return db.execute(SQL, (accounts,)).fetchall()
+        return db.execute(SQL).fetchall()
 
 
 def sheet_code(code):
@@ -41,23 +43,35 @@ def sheet_code(code):
 
 
 def export_rows(cards, previous, accounts):
-    positions = {row[0]: index for index, row in enumerate(previous) if row}
-    account_order = {account: index for index, account in enumerate(accounts)}
+    # The legacy account list is a completeness check, never a filter.
+    positions = {(row[5], row[0]): index for index, row in enumerate(previous) if row[0]}
+    required = set(accounts) | {row[5] for row in previous if row[5]}
     seen = set()
     rows = []
-    for nm_id, subject, vendor, photo, wild, account, status in cards:
-        if nm_id in seen:
-            raise ValueError("Duplicate nmID in the source")
-        seen.add(nm_id)
-        # Keep existing rows in their previous order for XLOOKUP's first match.
-        if nm_id not in positions and status in {"deleted", "trashed"}:
-            continue
+    for nm_id, subject, vendor, photo, wild, account in cards:
+        account = account or ""
+        key = (account, nm_id)
+        if key in seen:
+            raise ValueError("Duplicate nmID within one account")
+        seen.add(key)
         url = photo.strip() if photo else ""
         rows.append([nm_id, subject or "", sheet_code(vendor),
                      url if url.startswith("https://") else "None", sheet_code(wild), account])
-    if not rows or set(accounts) - {row[5] for row in rows}:
-        raise ValueError("The source returned no cards for a configured account")
-    rows.sort(key=lambda row: (positions.get(row[0], len(previous)), account_order[row[5]], row[0]))
+    if not rows or required - {row[5] for row in rows}:
+        raise ValueError("The source returned no cards for a required account")
+
+    # Preserve the order of existing cards and append new ones in SQL order.
+    rows.sort(key=lambda row: positions.get((row[5], row[0]), len(previous)))
+    # IMAGE(XLOOKUP(...)) sees only the first match. Swap whole cards for
+    # the same WILD only when the first one has no link.
+    first = {}
+    for index, row in enumerate(rows):
+        if row[4] == "":
+            continue
+        wild = str(row[4]).casefold()
+        start = first.setdefault(wild, index)
+        if rows[start][3] == "None" and row[3] != "None":
+            rows[start], rows[index] = row, rows[start]
     return rows
 
 
@@ -94,7 +108,7 @@ def refresh(settings_path, preview):
     key_file = env_file.parent / Path(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]).expanduser()
     credentials = Credentials.from_service_account_file(
         str(key_file), scopes=["https://www.googleapis.com/auth/spreadsheets"])
-    accounts = config["accounts"]
+    accounts = config.get("accounts", [])
     target = config["target"]
     book = API + target["book"]
     title = "'" + target["title"].replace("'", "''") + "'!"
@@ -103,14 +117,20 @@ def refresh(settings_path, preview):
         capacity = check_sheet(session, book, target["gid"], target["title"])
         full_range = f"{title}A1:G{capacity}"
         previous = read_sheet(session, book, full_range)
-        rows = export_rows(read_cards(accounts), previous, accounts)
+        rows = export_rows(read_cards(), previous, accounts)
         last_row = max(len(rows), len(previous)) + 1
-        if last_row > capacity:
-            raise ValueError("Photo data exceeds the sheet's current row capacity")
-        logging.info("source=PostgreSQL accounts=%d previous=%d rows=%d photos=%d",
-                     len(accounts), len(previous), len(rows), sum(row[3] != "None" for row in rows))
+        logging.info("source=PostgreSQL accounts=%d previous=%d rows=%d photos=%d extra_rows=%d",
+                     len({row[5] for row in rows}), len(previous), len(rows),
+                     sum(row[3] != "None" for row in rows), max(0, last_row - capacity))
         if preview:
             return
+        if last_row > capacity:
+            response = session.post(book + ":batchUpdate", json={"requests": [
+                {"appendDimension": {"sheetId": target["gid"], "dimension": "ROWS",
+                                     "length": last_row - capacity}}
+            ]}, timeout=90)
+            response.raise_for_status()
+            full_range = f"{title}A1:G{last_row}"
         if rows != previous:
             # Use one RAW value update. Empty strings clear any old trailing cells.
             blanks = [[""] * len(HEADER)] * (len(previous) - len(rows))
