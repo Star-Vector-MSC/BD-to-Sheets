@@ -1,0 +1,10 @@
+{
+  "year": 2026,
+  "source_profile": "../defect-rate/defect_rate.local.json",
+  "pythonw": ".venv/Scripts/pythonw.exe",
+  "target": {
+    "spreadsheet": "<spreadsheet-id>",
+    "gid": 0,
+    "sheet": "<existing-report-tab>"
+  }
+}
